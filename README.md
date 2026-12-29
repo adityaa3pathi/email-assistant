@@ -1,29 +1,90 @@
-# Create T3 App
+# Email Assistant
 
-This is a [T3 Stack](https://create.t3.gg/) project bootstrapped with `create-t3-app`.
+A Gmail client with AI built in. It summarises threads, finds emails by meaning, and drafts replies that sound like you. I built it alone to learn how far an AI inbox can go on real mail.
 
-## What's next? How do I make an app with this?
+## What it does
 
-We try to keep this project as simple as possible, so you can start with just the scaffolding we set up for you, and add additional things later when they become necessary.
+- **Connects to Gmail directly.** Google sign-in for mail and calendar, with several accounts side by side.
+- **Summarises and labels every thread**, so you can scan the inbox without opening it.
+- **Searches two ways at once.** Meaning (vector search) and exact words (Postgres full-text search) are merged, then a model re-orders the best results. You can filter by sender, date, label and attachment.
+- **Drafts in your tone.** It looks at what you wrote to the same person before.
+- **Answers questions about your mail.** A chat panel can search emails, read a thread, check your calendar and draft a reply.
+- **Works from the keyboard.** `Cmd+K` opens the command bar, and `Cmd+J` continues your sentence.
+- **Plugs into other AI apps.** An MCP server offers `search_emails`, `get_calendar` and `draft_reply`.
 
-If you are not familiar with the different technologies used in this project, please refer to the respective docs. If you still are in the wind, please join our [Discord](https://t3.gg/discord) and ask for help.
+## How it works
 
-- [Next.js](https://nextjs.org)
-- [NextAuth.js](https://next-auth.js.org)
-- [Prisma](https://prisma.io)
-- [Drizzle](https://orm.drizzle.team)
-- [Tailwind CSS](https://tailwindcss.com)
-- [tRPC](https://trpc.io)
+```mermaid
+flowchart LR
+  G[Gmail and Calendar] --> S[Sync jobs]
+  S --> D[(Postgres + pgvector)]
+  S --> A[Summaries, labels, embeddings]
+  A --> D
+  D --> W[Next.js app]
+  W --> C[AI chat]
+  D --> M[MCP server]
+```
 
-## Learn More
+- **Sync runs in the background.** Recent mail comes first so the inbox is usable quickly, then older mail, then only changes. Each account runs one job at a time, so two syncs can't overlap.
+- **AI work is separate from sync.** Summaries, labels and embeddings are their own jobs, so a slow model never blocks new mail.
+- **The chat has two versions.** If the Python service (LangGraph) is running, the app uses it. If not, it uses a built-in one.
 
-To learn more about the [T3 Stack](https://create.t3.gg/), take a look at the following resources:
+## Built with
 
-- [Documentation](https://create.t3.gg/)
-- [Learn the T3 Stack](https://create.t3.gg/en/faq#what-learning-resources-are-currently-available) — Check out these awesome tutorials
+| Part | Tools |
+|---|---|
+| App | Next.js, React, TypeScript, tRPC, Tailwind CSS, TipTap |
+| Data | PostgreSQL, pgvector (HNSW index), Prisma |
+| Background jobs | Inngest |
+| AI | Gemini, Vercel AI SDK, LangGraph, FastAPI |
+| Sign-in | Clerk, Google OAuth |
 
-You can check out the [create-t3-app GitHub repository](https://github.com/t3-oss/create-t3-app) — your feedback and contributions are welcome!
+## Run it on your computer
 
-## How do I deploy this?
+You need Node 20, Docker, a Google Cloud project with the Gmail and Calendar APIs turned on, a Gemini API key and a Clerk account.
 
-Follow our deployment guides for [Vercel](https://create.t3.gg/en/deployment/vercel), [Netlify](https://create.t3.gg/en/deployment/netlify) and [Docker](https://create.t3.gg/en/deployment/docker) for more information.
+```bash
+npm install
+cp .env.example .env        # fill in the values
+docker compose up -d db     # Postgres with pgvector
+npm run db:migrate
+npm run dev
+```
+
+In a second terminal, start the background jobs:
+
+```bash
+npx inngest-cli@latest dev
+```
+
+Also add these to `.env`: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`. Then point a Clerk webhook at `/api/clerk/webhook`, because that is what creates your user.
+
+**Optional Python chat service:**
+
+```bash
+cd backend
+pip install -r requirements.txt
+uvicorn src.main:app --port 8000    # then set FASTAPI_URL=http://localhost:8000
+```
+
+**MCP server:** `npm run mcp`. `mcp-config.json` has an example setup.
+
+## What isn't finished
+
+- **It isn't a public product.** Sign-in still runs in Clerk's development mode.
+- **The fine-tuning code (`backend/src/training`, `backend/src/serving`) has never been run.** Every AI feature uses Gemini.
+- **The Kubernetes files in `k8s/` have never been deployed.**
+- **The MCP server has no login of its own.** Run it only on your own computer.
+- **Tests are thin:** a few API tests for the Python service and one check script.
+
+## Where to look
+
+| Path | What is there |
+|---|---|
+| `src/inngest/functions.ts` | Sync and AI jobs |
+| `src/lib/embeddings.ts`, `src/lib/bm25-search.ts` | Search |
+| `src/app/api/ai/agent/route.ts` | Built-in chat |
+| `backend/src/agent` | LangGraph chat |
+| `src/mcp` | MCP server |
+
+Built by [Aditya Tripathi](https://github.com/adityaa3pathi).
